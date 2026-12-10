@@ -4033,8 +4033,8 @@ class ProofMeshService(InviteService, exploration.ExplorationService):
             # Keep the ENV_FAULT attribution that made the Host stop waiting, but replace
             # the evidence with the attempt that actually produced the verdict.
             for key in ("errors", "diagnostic", "lean_error_digest", "compiler_checked",
-                        "verifiable_fact", "backend", "resource_limits", "peak_rss_mb", "duration_ms",
-                        "queue_wait_ms", "container_startup_ms", "lean_compile_ms"):
+                        "verifiable_fact", "backend", "cache_hit", "resource_limits", "peak_rss_mb",
+                        "duration_ms", "queue_wait_ms", "container_startup_ms", "lean_compile_ms"):
                 if key in verdict:
                     result[key] = verdict[key]
         else:
@@ -4056,6 +4056,15 @@ class ProofMeshService(InviteService, exploration.ExplorationService):
             for key in ("errors", "diagnostic", "lean_error_digest"):
                 if key in verdict:
                     result[key] = verdict[key]
+        # The draft budget is derived from the Host lease, not from the attempt, so a
+        # copied snapshot would describe the moment the receipt parked. Recompute it.
+        if "budget" in result:
+            node = conn.execute("SELECT * FROM nodes WHERE node_id=?", (row["node_id"],)).fetchone()
+            if node is not None:
+                result["budget"] = session_budget(node, time.time())
+        # Locations were parsed from the parked diagnostic and no longer match the
+        # verdict's errors; drop them instead of pointing clients at the wrong lines.
+        result.pop("diagnostic_locations", None)
         # A concurrent resubmission may have requeued the same public job between the
         # read above and this write; only replace the receipt we actually inspected.
         synced = conn.execute("""UPDATE public_verification_jobs SET result_json=?
